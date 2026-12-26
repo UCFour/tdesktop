@@ -115,6 +115,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QStandardPaths>
 #include <QtCore/QMimeDatabase>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QPixmapCache>
 #include <QtGui/QScreen>
 
 #include <ksandbox.h>
@@ -352,6 +353,10 @@ void Application::run() {
 		Quit();
 		return;
 	}
+
+#if defined Q_OS_WIN && defined _M_ARM64
+	QPixmapCache::setCacheLimit(24 * 1024);
+#endif // Q_OS_WIN && _M_ARM64
 
 	_translator = std::make_unique<Lang::Translator>();
 	QCoreApplication::instance()->installTranslator(_translator.get());

@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "platform/platform_specific.h"
 #include "storage/serialize_common.h"
 #include "storage/storage_account.h"
 #include "storage/storage_domain.h"
@@ -1433,6 +1434,7 @@ void Engine::Enqueue(
 }
 
 void Engine::WorkerLoop(not_null<Worker*> worker) {
+	Platform::ApplyCurrentThreadQoS(Platform::ThreadQoS::BackgroundEco);
 	while (true) {
 		auto task = FnMut<void()>();
 		{

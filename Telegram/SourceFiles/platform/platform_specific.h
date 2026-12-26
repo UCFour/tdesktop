@@ -82,6 +82,17 @@ struct CoreCounts {
 [[nodiscard]] CoreCounts CountCores();
 [[nodiscard]] std::vector<QString> KeyboardLanguages();
 
+enum class ThreadQoS {
+	MainUI,
+	BackgroundEco,
+};
+#ifdef Q_OS_WIN
+void ApplyCurrentThreadQoS(ThreadQoS qos);
+#else // Q_OS_WIN
+inline void ApplyCurrentThreadQoS(ThreadQoS) {
+}
+#endif // Q_OS_WIN
+
 #if QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
 [[nodiscard]] std::optional<bool> IsDarkMode();
 #endif // Qt < 6.5.0

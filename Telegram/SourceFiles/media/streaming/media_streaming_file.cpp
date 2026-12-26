@@ -9,14 +9,21 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ffmpeg/ffmpeg_utility.h"
 #include "media/streaming/media_streaming_file_delegate.h"
+#include "platform/platform_specific.h"
 
 namespace Media {
 namespace Streaming {
 namespace {
 
+#if defined Q_OS_WIN && defined _M_ARM64
+constexpr auto kMaxSingleReadAmount = 4 * 1024 * 1024;
+constexpr auto kMaxQueuedPackets = 256;
+constexpr auto kStopTimeout = crl::time(8);
+#else // Q_OS_WIN && _M_ARM64
 constexpr auto kMaxSingleReadAmount = 8 * 1024 * 1024;
 constexpr auto kMaxQueuedPackets = 1024;
 constexpr auto kStopTimeout = crl::time(50);
+#endif // Q_OS_WIN && _M_ARM64
 constexpr auto kMaxAbandoned = 4;
 constexpr auto kAbandonedCheckEach = std::chrono::milliseconds(20);
 
@@ -558,6 +565,7 @@ void File::start(not_null<FileDelegate*> delegate, StartOptions options) {
 		finished = std::move(finished)
 	]() mutable {
 		crl::toggle_fp_exceptions(true);
+		Platform::ApplyCurrentThreadQoS(Platform::ThreadQoS::BackgroundEco);
 		context->run(options);
 		finished.set_value();
 	});

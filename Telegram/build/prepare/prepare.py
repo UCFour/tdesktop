@@ -686,11 +686,20 @@ mac:
 stage('mozjpeg', """
     git clone -b v4.1.5 https://github.com/mozilla/mozjpeg.git
     cd mozjpeg
-win:
+win32_win64:
     cmake . ^
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ^
         -DWITH_JPEG8=ON ^
         -DPNG_SUPPORTED=OFF
+winarm:
+    cmake . ^
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ^
+        -DCMAKE_SYSTEM_PROCESSOR=ARM64 ^
+        -DCMAKE_C_FLAGS_RELEASE="/O2 /arch:armv8.2 /DNDEBUG" ^
+        -DWITH_SIMD=ON ^
+        -DWITH_JPEG8=ON ^
+        -DPNG_SUPPORTED=OFF
+win:
     cmake --build . --config Debug
 release:
     cmake --build . --config Release
@@ -788,7 +797,7 @@ win32_win64:
     SET "CFLAGS=/DUSE_WEIGHTS_FILE"
 winarm:
     # MSVC doesn't define __ARM_NEON, but the Opus DNN code requires it.
-    SET "CFLAGS=/DUSE_WEIGHTS_FILE /D__ARM_NEON"
+    SET "CFLAGS=/DUSE_WEIGHTS_FILE /D__ARM_NEON /arch:armv8.2"
 win:
     cmake -B out . ^
         -DCMAKE_INSTALL_PREFIX=%LIBS_DIR%/local ^
@@ -900,11 +909,15 @@ win:
 
 depends:python/Scripts/activate.bat
     %THIRDPARTY_DIR%\\python\\Scripts\\activate.bat
+    SET "DAV1D_EXTRA_ARGS="
+winarm:
+    SET "DAV1D_EXTRA_ARGS=-Dc_args=/arch:armv8.2"
+win:
     meson setup --cross-file %FILE% --prefix %LIBS_DIR%/local --default-library=static --buildtype=debug -Denable_tools=false -Denable_tests=false %DAV1D_ASM_DISABLE% -Db_vscrt=mtd builddir-debug
     meson compile -C builddir-debug
     meson install -C builddir-debug
 release:
-    meson setup --cross-file %FILE% --prefix %LIBS_DIR%/local --default-library=static --buildtype=release -Denable_tools=false -Denable_tests=false -Db_vscrt=mt builddir-release
+    meson setup --cross-file %FILE% --prefix %LIBS_DIR%/local --default-library=static --buildtype=release -Denable_tools=false -Denable_tests=false -Db_vscrt=mt %DAV1D_EXTRA_ARGS% builddir-release
     meson compile -C builddir-release
     meson install -C builddir-release
 win:
@@ -1029,7 +1042,13 @@ depends:patches/libwebp.patch
     git apply ../patches/libwebp.patch
 win:
     nmake /f Makefile.vc CFG=debug-static OBJDIR=out RTLIBCFG=static all
+win32_win64:
     nmake /f Makefile.vc CFG=release-static OBJDIR=out RTLIBCFG=static all
+winarm:
+    SET "CL=/arch:armv8.2"
+    nmake /f Makefile.vc CFG=release-static OBJDIR=out RTLIBCFG=static ARCH=ARM64 all
+    SET "CL="
+win:
     copy out\\release-static\\$X8664\\lib\\libwebp.lib out\\release-static\\$X8664\\lib\\webp.lib
     copy out\\release-static\\$X8664\\lib\\libwebpdemux.lib out\\release-static\\$X8664\\lib\\webpdemux.lib
     copy out\\release-static\\$X8664\\lib\\libwebpmux.lib out\\release-static\\$X8664\\lib\\webpmux.lib
@@ -2089,13 +2108,16 @@ win32:
     SET "RUST_TARGET=i686-win7-windows-msvc"
     SET "RUST_BUILD_STD=-Z build-std=std,panic_abort"
     SET "RUSTC_BOOTSTRAP=1"
+    SET "RUST_TARGET_FLAGS=['-C','target-feature=+crt-static']"
 win64:
     SET "RUST_TARGET=x86_64-win7-windows-msvc"
     SET "RUST_BUILD_STD=-Z build-std=std,panic_abort"
     SET "RUSTC_BOOTSTRAP=1"
+    SET "RUST_TARGET_FLAGS=['-C','target-feature=+crt-static']"
 winarm:
     SET "RUST_TARGET=aarch64-pc-windows-msvc"
     SET "RUST_BUILD_STD="
+    SET "RUST_TARGET_FLAGS=['-C','target-feature=+crt-static','-C','target-cpu=cortex-a76']"
 win:
     cargo new --lib --vcs none tdesktop_rust
     cd tdesktop_rust
@@ -2120,7 +2142,7 @@ win:
         --config "profile.release.package.tinylid.opt-level=3" ^
         --config "profile.release.package.tmath.opt-level=3" ^
         --config "profile.release.package.tmarkdown.opt-level=3" ^
-        --config "target.%RUST_TARGET%.rustflags=['-C','target-feature=+crt-static']" ^
+        --config "target.%RUST_TARGET%.rustflags=%RUST_TARGET_FLAGS%" ^
         -- --print native-static-libs
     mkdir out\\lib out\\include out\\include\\tlottie out\\include\\wallet_engine out\\include\\tinyasr out\\include\\tinylid out\\include\\tmath out\\include\\tmarkdown out\\src out\\src\\wallet_engine
     copy target\\%RUST_TARGET%\\release\\tdesktop_rust.lib out\\lib\\tdesktop_rust.lib

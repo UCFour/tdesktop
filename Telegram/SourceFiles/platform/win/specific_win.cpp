@@ -774,6 +774,24 @@ CoreCounts CountCores() {
 	return result;
 }
 
+void ApplyCurrentThreadQoS(ThreadQoS qos) {
+	THREAD_POWER_THROTTLING_STATE state = {};
+	state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+	state.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+	if (qos == ThreadQoS::BackgroundEco) {
+		state.StateMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+	} else {
+		state.StateMask = 0;
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+	}
+	SetThreadInformation(
+		GetCurrentThread(),
+		ThreadPowerThrottling,
+		&state,
+		sizeof(state));
+}
+
 std::vector<QString> KeyboardLanguages() {
 	auto result = std::vector<QString>();
 	const auto add = [&](HKL layout) {

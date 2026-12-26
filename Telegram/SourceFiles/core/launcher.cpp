@@ -340,6 +340,18 @@ Launcher::~Launcher() {
 }
 
 void Launcher::init() {
+#if defined Q_OS_WIN && defined _M_ARM64
+	if (qEnvironmentVariableIsEmpty("QT_WIDGETS_RHI")) {
+		qputenv("QT_WIDGETS_RHI", "1");
+	}
+	if (qEnvironmentVariableIsEmpty("QT_WIDGETS_RHI_BACKEND")) {
+		qputenv("QT_WIDGETS_RHI_BACKEND", "d3d11");
+	}
+	if (qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND")) {
+		qputenv("QSG_RHI_BACKEND", "d3d11");
+	}
+#endif // Q_OS_WIN && _M_ARM64
+
 	prepareSettings();
 	initQtMessageLogging();
 

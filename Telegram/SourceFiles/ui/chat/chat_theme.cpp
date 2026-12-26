@@ -1275,8 +1275,15 @@ QImage InvertPatternImage(QImage pattern) {
 }
 
 QImage PrepareBlurredBackground(QImage image) {
+#if defined Q_OS_WIN && defined _M_ARM64
+	// Radius-24 blur has negligible energy above 1/24 cy/px; 450px @ r=12 is
+	// visually indistinguishable when upscaled bilinearly (4x less RAM, ~8x less CPU).
+	constexpr auto kSize = 450;
+	constexpr auto kRadius = 12;
+#else // Q_OS_WIN && _M_ARM64
 	constexpr auto kSize = 900;
 	constexpr auto kRadius = 24;
+#endif // Q_OS_WIN && _M_ARM64
 	if (image.width() > kSize || image.height() > kSize) {
 		image = image.scaled(
 			kSize,

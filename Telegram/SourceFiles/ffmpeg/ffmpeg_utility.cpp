@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <mutex>
 #include <new>
 
 #if !defined DESKTOP_APP_DISABLE_PRIVATE_QT_API && defined QT_STATIC
@@ -231,15 +232,37 @@ void PremultiplyLine(uchar *dst, const uchar *src, int intsCount) {
 	AVCodecContext *parent = static_cast<AVCodecContext*>(context->opaque);
 
 	auto hwDeviceContext = (AVBufferRef*)nullptr;
-	AvErrorWrap error = av_hwdevice_ctx_create(
-		&hwDeviceContext,
-		type,
-		nullptr,
-		nullptr,
-		0);
-	if (error || !hwDeviceContext) {
-		LogError(u"av_hwdevice_ctx_create"_q, error);
-		return false;
+#ifdef Q_OS_WIN
+	if (type == AV_HWDEVICE_TYPE_D3D11VA) {
+		static std::mutex SharedD3D11Mutex;
+		static AVBufferRef *SharedD3D11Device = nullptr;
+		std::lock_guard<std::mutex> lock(SharedD3D11Mutex);
+		if (!SharedD3D11Device) {
+			AvErrorWrap error = av_hwdevice_ctx_create(
+				&SharedD3D11Device,
+				type,
+				nullptr,
+				nullptr,
+				0);
+			if (error || !SharedD3D11Device) {
+				LogError(u"av_hwdevice_ctx_create"_q, error);
+				return false;
+			}
+		}
+		hwDeviceContext = av_buffer_ref(SharedD3D11Device);
+	}
+#endif // Q_OS_WIN
+	if (!hwDeviceContext) {
+		AvErrorWrap error = av_hwdevice_ctx_create(
+			&hwDeviceContext,
+			type,
+			nullptr,
+			nullptr,
+			0);
+		if (error || !hwDeviceContext) {
+			LogError(u"av_hwdevice_ctx_create"_q, error);
+			return false;
+		}
 	}
 	DEBUG_LOG(("Video Info: "
 		"Trying \"%1\" hardware acceleration for \"%2\" decoder."
@@ -526,10 +549,23 @@ CodecPointer MakeCodecPointer(CodecDescriptor descriptor) {
 			descriptor.videoMaxArea);
 	}
 	if (OptionFFmpegMultiThread.value()) {
+		auto threadCount = OptionFFmpegThreadCount.value();
+#if defined Q_OS_WIN && defined _M_ARM64
+		if (threadCount <= 0) {
+			// On 4P+4E SQ1: D3D11VA HW decode needs 1 thread; SW video decode
+			// is capped at 4 (P-core count) for >=720p and 2 for smaller clips.
+			const auto isVideo = (context->codec_type == AVMEDIA_TYPE_VIDEO);
+			const auto isLarge = isVideo
+				&& (int64(context->width) * int64(context->height) >= (1280 * 720));
+			threadCount = descriptor.hwAllowed
+				? 1
+				: (isLarge ? 4 : 2);
+		}
+#endif // Q_OS_WIN && _M_ARM64
 		av_opt_set_int(
 			context,
 			"threads",
-			OptionFFmpegThreadCount.value(),
+			threadCount,
 			0);
 	}
 	av_opt_set_int(context, "refcounted_frames", 1, 0);

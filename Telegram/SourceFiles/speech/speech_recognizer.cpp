@@ -607,6 +607,7 @@ void Recognizer::joinWorker() {
 void Recognizer::Work(
 		std::shared_ptr<Shared> shared,
 		base::weak_ptr<Recognizer> weak) {
+	Platform::ApplyCurrentThreadQoS(Platform::ThreadQoS::BackgroundEco);
 	auto session = std::optional<RecognitionSession>();
 	auto current = Job();
 	auto cursor = 0;

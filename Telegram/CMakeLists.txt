@@ -3085,6 +3085,25 @@ if (WIN32)
     endif()
 
     target_link_options(Telegram PRIVATE /PDBPAGESIZE:8192)
+
+    if (build_winarm)
+        # Target Qualcomm SQ1 (Cortex-A76/A55 = ARMv8.2-A: LSE atomics, DotProd, FP16).
+        # Apply to common_options so all sub-libraries (lib_ui, lib_base, lib_crl,
+        # lib_lottie, lib_storage, td_ui, td_mtproto, lib_ffmpeg) inherit consistently
+        # without dirtying the cmake/ submodule.
+        target_compile_options(common_options
+        INTERFACE
+            $<$<CONFIG:Release>:/arch:armv8.2 /O2 /Oi /Ot /Gw /Gy /GL>
+        )
+        target_link_options(Telegram
+        PRIVATE
+            $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF /INCREMENTAL:NO>
+        )
+        target_compile_definitions(common_options
+        INTERFACE
+            TDESKTOP_WINARM_SQ1_OPT=1
+        )
+    endif()
 elseif (APPLE)
     if (NOT DESKTOP_APP_USE_PACKAGED)
         target_link_libraries(Telegram PRIVATE desktop-app::external_iconv)

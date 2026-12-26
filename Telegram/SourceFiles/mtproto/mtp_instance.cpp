@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/call_delayed.h"
 #include "base/timer.h"
 #include "base/network_reachability.h"
+#include "platform/platform_specific.h"
 #include "test/test_rpc_retry.h"
 
 namespace MTP {
@@ -338,7 +339,12 @@ Instance::Private::Private(
 	Expects(_config != nullptr);
 
 	const auto idealThreadPoolSize = QThread::idealThreadCount();
+#if defined Q_OS_WIN && defined _M_ARM64
+	// Must remain even (FindOne asserts Expects(!(threads.size() % 2))).
+	_fileSessionThreads.resize(2 * std::clamp(idealThreadPoolSize / 4, 1, 2));
+#else // Q_OS_WIN && _M_ARM64
 	_fileSessionThreads.resize(2 * std::max(idealThreadPoolSize / 2, 1));
+#endif // Q_OS_WIN && _M_ARM64
 
 	details::unpaused(
 	) | rpl::on_next([=] {
@@ -1896,10 +1902,22 @@ not_null<QThread*> Instance::Private::getThreadForDc(
 		ShiftedDcId shiftedDcId) {
 	static const auto EnsureStarted = [](
 			std::unique_ptr<QThread> &thread,
-			auto name) {
+			auto &&name,
+			bool backgroundEco = false) {
 		if (!thread) {
 			thread = std::make_unique<QThread>();
 			thread->setObjectName(name());
+			if (backgroundEco) {
+				QObject::connect(
+					thread.get(),
+					&QThread::started,
+					thread.get(),
+					[] {
+						Platform::ApplyCurrentThreadQoS(
+							Platform::ThreadQoS::BackgroundEco);
+					},
+					Qt::DirectConnection);
+			}
 			thread->start();
 		}
 		return thread.get();
@@ -1922,7 +1940,7 @@ not_null<QThread*> Instance::Private::getThreadForDc(
 		}
 		return EnsureStarted(threads[index], [=] {
 			return QString("MTP %1 Session (%2)").arg(prefix).arg(index);
-		});
+		}, true);
 	};
 	if (shiftedDcId == BareDcId(shiftedDcId)) {
 		return EnsureStarted(_mainSessionThread, [] {

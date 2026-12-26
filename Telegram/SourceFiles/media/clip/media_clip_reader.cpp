@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 
 #include <QtCore/QBuffer>
+#include "platform/platform_specific.h"
 #include <QtCore/QAbstractEventDispatcher>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QThread>
@@ -33,7 +34,13 @@ namespace Media {
 namespace Clip {
 namespace {
 
-constexpr auto kClipThreadsCount = 8;
+[[nodiscard]] int ClipThreadsCount() {
+#if defined Q_OS_WIN && defined _M_ARM64
+	return std::clamp(QThread::idealThreadCount() / 2, 2, 4);
+#else // Q_OS_WIN && _M_ARM64
+	return 8;
+#endif // Q_OS_WIN && _M_ARM64
+}
 constexpr auto kAverageGifSize = 320 * 240;
 constexpr auto kWaitBeforeGifPause = crl::time(200);
 
@@ -221,7 +228,7 @@ Reader::Reader(const QByteArray &data, Callback &&callback)
 }
 
 void Reader::init(const Core::FileLocation &location, const QByteArray &data) {
-	if (Workers.size() < kClipThreadsCount) {
+	if (int(Workers.size()) < ClipThreadsCount()) {
 		_threadIndex = Workers.size();
 		Workers.push_back(std::make_unique<Worker>());
 	} else {
@@ -702,7 +709,10 @@ private:
 
 Manager::Manager(not_null<QThread*> thread) {
 	moveToThread(thread);
-	connect(thread, &QThread::started, this, [=] { process(); });
+	connect(thread, &QThread::started, this, [=] {
+		Platform::ApplyCurrentThreadQoS(Platform::ThreadQoS::BackgroundEco);
+		process();
+	});
 	connect(thread, &QThread::finished, this, [=] { finish(); });
 
 	_timer.setSingleShot(true);

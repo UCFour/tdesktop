@@ -29,7 +29,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace ChatHelpers {
 namespace {
 
+#if defined Q_OS_WIN && defined _M_ARM64
+constexpr auto kDontCacheLottieAfterArea = 320 * 320;
+#else // Q_OS_WIN && _M_ARM64
 constexpr auto kDontCacheLottieAfterArea = 512 * 512;
+#endif // Q_OS_WIN && _M_ARM64
 
 [[nodiscard]] uint64 LocalStickerId(QStringView name) {
 	auto full = u"local_sticker:"_q;

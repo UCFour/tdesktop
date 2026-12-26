@@ -22,7 +22,11 @@ namespace Media {
 namespace Clip {
 namespace internal {
 
+#if defined Q_OS_WIN && defined _M_ARM64
+constexpr auto kMaxInMemory = 4 * 1024 * 1024;
+#else // Q_OS_WIN && _M_ARM64
 constexpr auto kMaxInMemory = 10 * 1024 * 1024;
+#endif // Q_OS_WIN && _M_ARM64
 
 class FFMpegReaderImplementation : public ReaderImplementation {
 public:

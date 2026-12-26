@@ -11,22 +11,29 @@ layout(std140, binding = 0) uniform BlurParams {
 
 const vec3 satLuminanceWeighting = vec3(0.2126, 0.7152, 0.0722);
 const vec2 offsets = vec2(1.0, 0.0);
-const int radius = 15;
-const int diameter = 2 * radius + 1;
-// Triangle weights, they sum up to (radius + 1) * (radius + 1).
-const float weightSum = float((radius + 1) * (radius + 1));
+// Triangle weights for radius 15 sum to (15 + 1)^2 = 256.0.
+const float weightSum = 256.0;
 
 void main() {
-	vec4 accumulated = vec4(0.0);
-	for (int i = 0; i < diameter; i++) {
-		float stepOffset = float(i - radius) * texelOffset;
-		vec2 offset = vec2(stepOffset) * offsets;
-		vec4 sampled = texture(b_texture, v_texcoord + offset);
-		float fradius = float(radius);
-		float boxWeight = fradius + 1.0 - abs(float(i) - fradius);
-		accumulated += sampled * boxWeight;
+	// Center tap (weight 16).
+	vec3 accumulated = texture(b_texture, v_texcoord).rgb * 16.0;
+	// Symmetric bilinear-paired taps: pair (2k+1, 2k+2) for k = 0..6 (14 fetches)
+	// plus outermost tap 15 (weight 1, 2 fetches) = 17 fetches vs 31, identical kernel.
+	for (int k = 0; k < 7; k++) {
+		float d0 = float(2 * k + 1);
+		float d1 = d0 + 1.0;
+		float w0 = 16.0 - d0;
+		float w1 = 16.0 - d1;
+		float wPair = w0 + w1;
+		float dLinear = (d0 * w0 + d1 * w1) / wPair;
+		vec2 delta = offsets * (dLinear * texelOffset);
+		accumulated += (texture(b_texture, v_texcoord + delta).rgb
+			+ texture(b_texture, v_texcoord - delta).rgb) * wPair;
 	}
-	vec3 blurred = accumulated.rgb / weightSum;
+	vec2 edgeDelta = offsets * (15.0 * texelOffset);
+	accumulated += texture(b_texture, v_texcoord + edgeDelta).rgb
+		+ texture(b_texture, v_texcoord - edgeDelta).rgb;
+	vec3 blurred = accumulated / weightSum;
 	float satLuminance = dot(blurred, satLuminanceWeighting);
 	vec3 mixinColor = vec3(satLuminance);
 	fragColor = vec4(clamp(mix(mixinColor, blurred, 1.1), 0.0, 1.0), 1.0);

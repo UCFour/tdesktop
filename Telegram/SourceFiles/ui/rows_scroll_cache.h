@@ -32,9 +32,12 @@ public:
 			QSize physicalSize,
 			int ratio,
 			PaintToImage &&paintToImage) {
-		if ((_images.size() > kLimit || _memory > kMemoryLimit)
+		while ((_images.size() >= kLimit || _memory >= kMemoryLimit)
+			&& !_images.empty()
 			&& !_images.contains(rowId)) {
-			clear();
+			const auto victim = _images.begin();
+			_memory -= victim->second.sizeInBytes();
+			_images.erase(victim);
 		}
 		if (const auto i = _images.find(rowId)
 			; i != end(_images) && i->second.size() == physicalSize) {
@@ -54,8 +57,13 @@ public:
 	void clear();
 
 private:
+#if defined Q_OS_WIN && defined _M_ARM64
+	static constexpr auto kLimit = 96;
+	static constexpr auto kMemoryLimit = 16 * 1024 * 1024;
+#else // Q_OS_WIN && _M_ARM64
 	static constexpr auto kLimit = 256;
 	static constexpr auto kMemoryLimit = 32 * 1024 * 1024;
+#endif // Q_OS_WIN && _M_ARM64
 
 	base::flat_map<uint64, QImage> _images;
 	base::Timer _stopTimer;

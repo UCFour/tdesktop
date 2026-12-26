@@ -571,6 +571,12 @@ void VideoTrackObject::rasterizeFrame(not_null<Frame*> frame) {
 			fail(Error::InvalidData);
 			return;
 		}
+#if defined Q_OS_WIN && defined _M_ARM64
+		if (frame->transferred) {
+			FFmpeg::ClearFrameMemory(frame->transferred.get());
+		}
+		FFmpeg::ClearFrameMemory(frame->decoded.get());
+#endif // Q_OS_WIN && _M_ARM64
 		frame->format = FrameFormat::ARGB32;
 	}
 

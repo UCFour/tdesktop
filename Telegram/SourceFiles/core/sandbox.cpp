@@ -119,6 +119,7 @@ bool Sandbox::QuitOnStartRequested = false;
 Sandbox::Sandbox(int &argc, char **argv)
 : QApplication(argc, argv)
 , _mainThreadId(QThread::currentThreadId()) {
+	Platform::ApplyCurrentThreadQoS(Platform::ThreadQoS::MainUI);
 #ifdef Q_OS_MACOS
 	Platform::CreateGlobalMenu();
 #endif // Q_OS_MACOS

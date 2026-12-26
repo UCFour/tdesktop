@@ -19,7 +19,11 @@ namespace Streaming {
 namespace {
 
 constexpr auto kBufferFor = 3 * crl::time(1000);
+#if defined Q_OS_WIN && defined _M_ARM64
+constexpr auto kLoadInAdvanceForRemote = 10 * crl::time(1000);
+#else // Q_OS_WIN && _M_ARM64
 constexpr auto kLoadInAdvanceForRemote = 32 * crl::time(1000);
+#endif // Q_OS_WIN && _M_ARM64
 constexpr auto kLoadInAdvanceForLocal = 5 * crl::time(1000);
 constexpr auto kMaxPendingVideoBatches = 2;
 constexpr auto kMsFrequency = 1000; // 1000 ms per second.
