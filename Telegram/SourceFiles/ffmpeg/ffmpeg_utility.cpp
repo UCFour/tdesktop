@@ -700,6 +700,31 @@ SwscalePointer MakeSwscalePointer(
 		&& dstFormat == AV_PIX_FMT_BGRA)
 		? SWS_FAST_BILINEAR
 		: 0;
+#if defined Q_OS_WIN && defined _M_ARM64
+	if (int64_t(srcSize.width()) * srcSize.height() >= (2560 * 1440)) {
+		if (existing && (*existing) != nullptr) {
+			existing->reset();
+		}
+		if (auto result = sws_alloc_context()) {
+			av_opt_set_int(result, "srcw", srcSize.width(), 0);
+			av_opt_set_int(result, "srch", srcSize.height(), 0);
+			av_opt_set_int(result, "src_format", srcFormat, 0);
+			av_opt_set_int(result, "dstw", dstSize.width(), 0);
+			av_opt_set_int(result, "dsth", dstSize.height(), 0);
+			av_opt_set_int(result, "dst_format", dstFormat, 0);
+			if (flags) {
+				av_opt_set_int(result, "sws_flags", flags, 0);
+			}
+			av_opt_set_int(result, "threads", 4, 0);
+			if (sws_init_context(result, nullptr, nullptr) >= 0) {
+				return SwscalePointer(
+					result,
+					{ srcSize, srcFormat, dstSize, dstFormat });
+			}
+			sws_freeContext(result);
+		}
+	}
+#endif // Q_OS_WIN && _M_ARM64
 	const auto result = sws_getCachedContext(
 		existing ? existing->release() : nullptr,
 		srcSize.width(),
