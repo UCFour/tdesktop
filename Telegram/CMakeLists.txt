@@ -3093,11 +3093,11 @@ if (WIN32)
         # without dirtying the cmake/ submodule.
         target_compile_options(common_options
         INTERFACE
-            $<$<CONFIG:Release>:/arch:armv8.2 /O2 /Oi /Ot /Gw /Gy /GL>
+            $<$<CONFIG:Release>:/arch:armv8.2 /O2 /Oi /Ot /Gw /Gy>
         )
         target_link_options(Telegram
         PRIVATE
-            $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF /INCREMENTAL:NO>
+            $<$<CONFIG:Release>:/OPT:REF /OPT:ICF /INCREMENTAL:NO>
         )
         target_compile_definitions(common_options
         INTERFACE
