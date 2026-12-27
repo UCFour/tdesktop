@@ -20,7 +20,7 @@ namespace {
 
 constexpr auto kBufferFor = 3 * crl::time(1000);
 #if defined Q_OS_WIN && defined _M_ARM64
-constexpr auto kLoadInAdvanceForRemote = 18 * crl::time(1000);
+constexpr auto kLoadInAdvanceForRemote = 28 * crl::time(1000);
 #else // Q_OS_WIN && _M_ARM64
 constexpr auto kLoadInAdvanceForRemote = 32 * crl::time(1000);
 #endif // Q_OS_WIN && _M_ARM64

@@ -341,7 +341,7 @@ Instance::Private::Private(
 	const auto idealThreadPoolSize = QThread::idealThreadCount();
 #if defined Q_OS_WIN && defined _M_ARM64
 	// Must remain even (FindOne asserts Expects(!(threads.size() % 2))).
-	_fileSessionThreads.resize(2 * std::clamp(idealThreadPoolSize / 3, 2, 3));
+	_fileSessionThreads.resize(2 * std::clamp(idealThreadPoolSize / 2, 2, 4));
 #else // Q_OS_WIN && _M_ARM64
 	_fileSessionThreads.resize(2 * std::max(idealThreadPoolSize / 2, 1));
 #endif // Q_OS_WIN && _M_ARM64
