@@ -154,11 +154,7 @@ private:
 		static constexpr auto kCounterUninitialized = -1;
 		std::atomic<int> _counter = kCounterUninitialized;
 
-#if defined Q_OS_WIN && defined _M_ARM64
-		static constexpr auto kFramesCount = 3;
-#else // Q_OS_WIN && _M_ARM64
 		static constexpr auto kFramesCount = 4;
-#endif // Q_OS_WIN && _M_ARM64
 		std::array<Frame, kFramesCount> _frames;
 
 		// (_counter % 2) == 1 main thread can write _delay.
