@@ -560,11 +560,31 @@ void VideoTrackObject::rasterizeFrame(not_null<Frame*> frame) {
 			frameWithData->width,
 			frameWithData->height
 		};
+		auto originalResize = chooseOriginalResize(
+			{ frameWithData->width, frameWithData->height });
+#if defined Q_OS_WIN && defined _M_ARM64
+		{
+			const auto effective = originalResize.isEmpty()
+				? FFmpeg::TransposeSizeByRotation(
+					{ frameWithData->width, frameWithData->height },
+					_stream.rotation)
+				: originalResize;
+			const auto capBox = (effective.width() >= effective.height())
+				? QSize(2560, 1440)
+				: QSize(1440, 2560);
+			if (effective.width() > capBox.width()
+				|| effective.height() > capBox.height()) {
+				auto capped = effective.scaled(capBox, Qt::KeepAspectRatio);
+				capped.setWidth(std::max(capped.width() & ~1, 2));
+				capped.setHeight(std::max(capped.height() & ~1, 2));
+				originalResize = capped;
+			}
+		}
+#endif // Q_OS_WIN && _M_ARM64
 		frame->original = ConvertFrame(
 			_stream,
 			frameWithData,
-			chooseOriginalResize(
-				{ frameWithData->width, frameWithData->height }),
+			originalResize,
 			std::move(frame->original));
 		if (frame->original.isNull()) {
 			frame->prepared.clear();
@@ -876,6 +896,11 @@ TimePoint VideoTrackObject::trackTime() const {
 
 void VideoTrackObject::interrupt() {
 	_shared = nullptr;
+	_stream.queue.clear();
+	_stream.decodedFrame = nullptr;
+	_stream.transferredFrame = nullptr;
+	_initialSkippingFrame = nullptr;
+	_requests.clear();
 }
 
 void VideoTrackObject::fail(Error error) {
