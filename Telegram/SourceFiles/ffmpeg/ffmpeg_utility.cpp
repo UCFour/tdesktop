@@ -676,6 +676,10 @@ SwscalePointer MakeSwscalePointer(
 		return SwscalePointer();
 	}
 
+	const auto flags = (srcFormat == AV_PIX_FMT_P010LE
+		&& dstFormat == AV_PIX_FMT_BGRA)
+		? SWS_FAST_BILINEAR
+		: 0;
 	const auto result = sws_getCachedContext(
 		existing ? existing->release() : nullptr,
 		srcSize.width(),
@@ -684,7 +688,7 @@ SwscalePointer MakeSwscalePointer(
 		dstSize.width(),
 		dstSize.height(),
 		AVPixelFormat(dstFormat),
-		0,
+		flags,
 		nullptr,
 		nullptr,
 		nullptr);

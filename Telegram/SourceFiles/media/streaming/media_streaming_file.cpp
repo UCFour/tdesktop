@@ -16,8 +16,8 @@ namespace Streaming {
 namespace {
 
 #if defined Q_OS_WIN && defined _M_ARM64
-constexpr auto kMaxSingleReadAmount = 4 * 1024 * 1024;
-constexpr auto kMaxQueuedPackets = 256;
+constexpr auto kMaxSingleReadAmount = 8 * 1024 * 1024;
+constexpr auto kMaxQueuedPackets = 512;
 constexpr auto kStopTimeout = crl::time(8);
 #else // Q_OS_WIN && _M_ARM64
 constexpr auto kMaxSingleReadAmount = 8 * 1024 * 1024;
@@ -351,6 +351,13 @@ void File::Context::start(StartOptions options) {
 		return;
 	} else if (error) {
 		return logFatal(qstr("avformat_find_stream_info"), error);
+	}
+
+	for (auto i = 0u; i < format->nb_streams; ++i) {
+		const auto stream = format->streams[i];
+		if (stream && (stream->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+			stream->discard = AVDISCARD_ALL;
+		}
 	}
 
 	const auto mode = _delegate->fileOpenMode();
