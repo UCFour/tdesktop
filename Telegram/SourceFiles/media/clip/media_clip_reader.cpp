@@ -17,6 +17,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 
 #include <QtCore/QBuffer>
+#include <QtCore/QDir>
+#include "settings.h"
 #include "platform/platform_specific.h"
 #include <QtCore/QAbstractEventDispatcher>
 #include <QtCore/QCoreApplication>

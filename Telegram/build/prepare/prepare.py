@@ -694,8 +694,9 @@ win32_win64:
 winarm:
     cmake . ^
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ^
+        -DCMAKE_SYSTEM_NAME=Windows ^
         -DCMAKE_SYSTEM_PROCESSOR=ARM64 ^
-        -DCMAKE_C_FLAGS_RELEASE="/O2 /arch:armv8.2 /DNDEBUG" ^
+        -DCMAKE_C_FLAGS_RELEASE="/MT /O2 /arch:armv8.2 /DNDEBUG" ^
         -DWITH_SIMD=ON ^
         -DWITH_JPEG8=ON ^
         -DPNG_SUPPORTED=OFF
@@ -1199,11 +1200,26 @@ stage('liblcms2', """
     git clone -b lcms2.20 https://github.com/mm2/Little-CMS.git liblcms2
     cd liblcms2
 win:
+    SET "LCMS2_CROSS="
+winarm:
+    set FILE=cross-file.txt
+    echo [binaries] > %FILE%
+    echo c = 'cl' >> %FILE%
+    echo cpp = 'cl' >> %FILE%
+    echo ar = 'lib' >> %FILE%
+    echo windres = 'rc' >> %FILE%
+    echo [host_machine] >> %FILE%
+    echo system = 'windows' >> %FILE%
+    echo cpu_family = 'aarch64' >> %FILE%
+    echo cpu = 'aarch64' >> %FILE%
+    echo endian = 'little' >> %FILE%
+    SET "LCMS2_CROSS=--cross-file cross-file.txt"
+win:
 depends:python/Scripts/activate.bat
     %THIRDPARTY_DIR%\\python\\Scripts\\activate.bat
-    meson setup --default-library=static --buildtype=debug -Db_vscrt=mtd out/Debug
+    meson setup %LCMS2_CROSS% --default-library=static --buildtype=debug -Db_vscrt=mtd out/Debug
     meson compile -C out/Debug
-    meson setup --default-library=static --buildtype=release -Db_vscrt=mt out/Release
+    meson setup %LCMS2_CROSS% --default-library=static --buildtype=release -Db_vscrt=mt out/Release
     meson compile -C out/Release
     deactivate
 mac:
@@ -1254,7 +1270,7 @@ depends:patches/ffmpeg.patch
 
     SET "ARCH_PARAM="
 winarm:
-    SET "ARCH_PARAM=--arch=aarch64"
+    SET "ARCH_PARAM=--enable-cross-compile --arch=aarch64 --target-os=win32"
 win:
 depends:patches/build_ffmpeg_win.sh
     bash --login ../patches/build_ffmpeg_win.sh
@@ -1786,6 +1802,8 @@ win32_win64:
 win32:
     # qioring_win.cpp static_asserts on 64-bit pointers, so no IoRing on x86.
         -no-feature-windows-ioring ^
+winarm:
+        -qt-host-path "%LIBS_DIR%\\win64\\Qt-%QT%" ^
 win:
         -platform win32-msvc ^
         -D ZLIB_WINAPI ^
@@ -1793,6 +1811,10 @@ win:
 win32_win64:
         -D CMAKE_PROJECT_QtBase_INCLUDE:FILEPATH="%QT_ANGLE_CMAKE%" ^
         -D DESKTOP_APP_ANGLE_DIR:PATH="%LIBS_DIR%\\tg_angle" ^
+winarm:
+        -D CMAKE_SYSTEM_NAME=Windows ^
+        -D CMAKE_SYSTEM_PROCESSOR=ARM64 ^
+        -D QT_HOST_PATH="%LIBS_DIR%\\win64\\Qt-%QT%" ^
 win:
         -D JPEG_FOUND=1 ^
         -D JPEG_INCLUDE_DIR="%MOZJPEG_DIR%" ^
@@ -1933,11 +1955,17 @@ win:
     SET OPENSSL_LIBS_DIR=%OPENSSL_DIR%\\out
     SET ZLIB_LIBS_DIR=%LIBS_DIR%\\zlib
     %THIRDPARTY_DIR%\\msys64\\usr\\bin\\sed -i "s/STREQUAL/MATCHES/" td/generate/CMakeLists.txt
+    SET "TDE2E_CROSS="
+winarm:
+    SET "TDE2E_CROSS=-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64"
+    call C:\\Dev\\Active\\tdesktop-build\\host-tools\\tde2e_codegen.cmd
+win:
     mkdir out
     cd out
     mkdir Debug
     cd Debug
     cmake ^
+        %TDE2E_CROSS% ^
         -DOPENSSL_FOUND=1 ^
         -DOPENSSL_INCLUDE_DIR=%OPENSSL_DIR%\\include ^
         -DOPENSSL_CRYPTO_LIBRARY="%OPENSSL_LIBS_DIR%.dbg\\libcrypto.lib" ^
@@ -1960,6 +1988,7 @@ release:
     mkdir Release
     cd Release
     cmake ^
+        %TDE2E_CROSS% ^
         -DOPENSSL_FOUND=1 ^
         -DOPENSSL_INCLUDE_DIR=%OPENSSL_DIR%\\include ^
         -DOPENSSL_CRYPTO_LIBRARY="%OPENSSL_LIBS_DIR%\\libcrypto.lib" ^
