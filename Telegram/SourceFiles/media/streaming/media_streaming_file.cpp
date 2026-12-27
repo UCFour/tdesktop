@@ -305,18 +305,34 @@ void File::Context::seekToPosition(
 }
 
 std::variant<FFmpeg::Packet, FFmpeg::AvErrorWrap> File::Context::readPacket() {
+	constexpr auto kMaxConsecutiveInvalidData = 8;
 	auto error = FFmpeg::AvErrorWrap();
 
 	auto result = FFmpeg::Packet();
-	error = unlocked([&] {
-		return av_read_frame(_format.get(), &result.fields());
-	});
-	if (unroll()) {
-		return FFmpeg::AvErrorWrap();
-	} else if (!error) {
-		return result;
-	} else if (error.code() != AVERROR_EOF) {
-		logFatal(qstr("av_read_frame"), error);
+	for (auto invalidCount = 0;;) {
+		error = unlocked([&] {
+			return av_read_frame(_format.get(), &result.fields());
+		});
+		if (unroll()) {
+			return FFmpeg::AvErrorWrap();
+		} else if (!error) {
+			return result;
+		} else if (error.code() == AVERROR_INVALIDDATA
+			&& invalidCount < kMaxConsecutiveInvalidData) {
+			av_packet_unref(&result.fields());
+			++invalidCount;
+			continue;
+		}
+		break;
+	}
+	if (error.code() != AVERROR_EOF) {
+		FFmpeg::LogError(
+			qstr("av_read_frame"),
+			error,
+			QString("offset: %1, nb_streams: %2"
+				).arg(_offset
+				).arg(_format->nb_streams));
+		fail(_format ? Error::InvalidData : Error::OpenFailed);
 	}
 	return error;
 }
@@ -353,13 +369,6 @@ void File::Context::start(StartOptions options) {
 		return logFatal(qstr("avformat_find_stream_info"), error);
 	}
 
-	for (auto i = 0u; i < format->nb_streams; ++i) {
-		const auto stream = format->streams[i];
-		if (stream && (stream->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
-			stream->discard = AVDISCARD_ALL;
-		}
-	}
-
 	const auto mode = _delegate->fileOpenMode();
 	auto video = unlocked([&] {
 		return initStream(
@@ -381,6 +390,19 @@ void File::Context::start(StartOptions options) {
 	});
 	if (unroll()) {
 		return;
+	}
+
+	for (auto i = 0u; i < format->nb_streams; ++i) {
+		const auto stream = format->streams[i];
+		if (!stream) {
+			continue;
+		}
+		const auto isSelectedVideo = video.codec && (int(i) == video.index);
+		const auto isSelectedAudio = audio.codec && (int(i) == audio.index);
+		if ((stream->disposition & AV_DISPOSITION_ATTACHED_PIC)
+			|| (!isSelectedVideo && !isSelectedAudio)) {
+			stream->discard = AVDISCARD_ALL;
+		}
 	}
 
 	_reader->headerDone();

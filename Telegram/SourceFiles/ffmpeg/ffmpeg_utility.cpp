@@ -27,9 +27,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <private/qdrawhelper_p.h>
 #endif // !DESKTOP_APP_DISABLE_PRIVATE_QT_API && QT_STATIC
 
+#ifdef Q_OS_WIN
+#include <d3d11.h>
+#endif // Q_OS_WIN
+
 extern "C" {
 #include <libavutil/opt.h>
 #include <libavutil/display.h>
+#ifdef Q_OS_WIN
+#include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_d3d11va.h>
+#endif // Q_OS_WIN
 } // extern "C"
 
 #if !defined Q_OS_WIN && !defined Q_OS_MACOS
@@ -237,6 +245,18 @@ void PremultiplyLine(uchar *dst, const uchar *src, int intsCount) {
 		static std::mutex SharedD3D11Mutex;
 		static AVBufferRef *SharedD3D11Device = nullptr;
 		std::lock_guard<std::mutex> lock(SharedD3D11Mutex);
+		if (SharedD3D11Device) {
+			const auto hwctx = reinterpret_cast<const AVHWDeviceContext*>(
+				SharedD3D11Device->data);
+			const auto d3d11ctx = hwctx
+				? static_cast<const AVD3D11VADeviceContext*>(hwctx->hwctx)
+				: nullptr;
+			if (!d3d11ctx
+				|| !d3d11ctx->device
+				|| FAILED(d3d11ctx->device->GetDeviceRemovedReason())) {
+				av_buffer_unref(&SharedD3D11Device);
+			}
+		}
 		if (!SharedD3D11Device) {
 			AvErrorWrap error = av_hwdevice_ctx_create(
 				&SharedD3D11Device,
