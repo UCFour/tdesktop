@@ -1,104 +1,57 @@
-# [Telegram Desktop][telegram_desktop] – Official Messenger
+# Telegram Desktop — UCFour Fork (Windows ARM64 & x64)
 
-This is the complete source code and the build instructions for the official [Telegram][telegram] messenger desktop client, based on the [Telegram API][telegram_api] and the [MTProto][telegram_proto] secure protocol.
+A minimalist, performance-tuned fork of [Telegram Desktop](https://github.com/telegramdesktop/tdesktop) for **Windows on ARM64 (Qualcomm Snapdragon SQ1 / Surface Pro X)** and **Windows x64**, featuring Zed-inspired Lucide `1.75px` UI icons and native D3D11 rendering.
 
-[![Version](https://badge.fury.io/gh/telegramdesktop%2Ftdesktop.svg)](https://github.com/telegramdesktop/tdesktop/releases)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/Windows./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/MacOS./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/Linux./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Built with Depot](https://img.shields.io/badge/Built%20with-Depot.dev-46A75A)](https://depot.dev)
+## Key Changes vs. Upstream
 
-[![Preview of Telegram Desktop][preview_image]][preview_image_url]
+- **Native ARM64 & Static CRT:** Built with `/arch:armv8.2 /O2 /Oi /Ot /Gw /Gy` and static `/MT` CRT (`build_winarm` guarded so x64 builds remain clean). Produces a standalone portable `Telegram.exe` with zero external `VCRUNTIME`/`MSVCP` runtime DLL dependencies and auto-update disabled.
+- **Graphics & 4K Video Pipeline:**
+  - Native `QRhi D3D11` (`QT_WIDGETS_RHI_BACKEND=d3d11`, `QSG_RHI_BACKEND=d3d11`) and `D3D11VA` hardware decoding enabled by default on ARM64.
+  - Shared `AVD3D11VADeviceContext` with `GetDeviceRemovedReason()` recovery (shared across Windows ARM64 and x64).
+  - `SWS_FAST_BILINEAR` fast path for `P010LE → BGRA` and 4-thread parallel `sws_scale` for 4K sources on ARM64.
+  - Orientation-aware `1440p` rasterization cap on ARM64 for smooth 1% low frame pacing, plus immediate frame-buffer teardown (`interrupt()`) on video stop.
+- **High-RTT Streaming & Container Resilience:**
+  - Up to 8 unthrottled MTP file sessions (clamped to `2 * clamp(idealThreadCount / 2, 2, 4)` on ARM64) and 28s remote lookahead.
+  - `AVDISCARD_ALL` on unselected and `AV_DISPOSITION_ATTACHED_PIC` MP4 streams.
+  - Bounded `AVERROR_INVALIDDATA` tolerance (up to 8 consecutive packets) before failing playback.
+- **Memory & Scheduling Tuning (ARM64):**
+  - Tighter caches (`QPixmapCache` 24 MB, `kDontCacheLottieAfterArea` 320², `kMaxInMemory` 4 MB, `RowsScrollCache` 96 / 16 MB with incremental eviction, 450px / r=12 blurred background).
+  - Windows thread QoS (`ApplyCurrentThreadQoS`) prioritizing the main UI thread and setting `BackgroundEco` on background clip, streaming, speech, and wallet workers.
+- **Zed-Matched Minimalist UI:**
+  - 156 core chrome, folder, compose, and menu icons replaced with Lucide `1.75px` (`2.0px` micro-badges) encoded as white-on-black luminance masks for full dynamic `.tdesktop-theme` tinting.
 
-The source code is published under GPLv3 with OpenSSL exception, the license is available [here][license].
+## Build Instructions
 
-## Supported systems
+All third-party libraries live under `..\Libraries` relative to the repository root (see `docs/building-win.md` for initial dependency preparation via `Telegram/build/prepare/prepare.py`).
 
-The latest version is available for
+### Windows ARM64 (Cross-Compile from x64)
 
-* [Windows 7 and above (64 bit)](https://telegram.org/dl/desktop/win64) ([portable](https://telegram.org/dl/desktop/win64_portable))
-* [Windows 7 and above (32 bit)](https://telegram.org/dl/desktop/win) ([portable](https://telegram.org/dl/desktop/win_portable))
-* [macOS 10.13 and above](https://telegram.org/dl/desktop/mac)
-* [Linux static build for 64 bit](https://telegram.org/dl/desktop/linux)
-* [Snap](https://snapcraft.io/telegram-desktop)
-* [Flatpak](https://flathub.org/apps/details/org.telegram.desktop)
+```bat
+call "C:\Program Files\Microsoft Visual Studio\18\Professional\VC\Auxiliary\Build\vcvarsall.bat" amd64_arm64
+cmake -S . -B out -G "Visual Studio 18 2026" -A ARM64 ^
+    -DDESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+    -DTDESKTOP_API_ID=<YOUR_API_ID> ^
+    -DTDESKTOP_API_HASH=<YOUR_API_HASH>
+cmake --build out --config Release --target Telegram -- /m
+```
 
-## Old system versions
+### Windows x64
 
-Version **4.9.9** was the last that supports older systems
+```bat
+call "C:\Program Files\Microsoft Visual Studio\18\Professional\VC\Auxiliary\Build\vcvarsall.bat" amd64
+cmake -S . -B out-x64 -G "Visual Studio 18 2026" -A x64 ^
+    -DDESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+    -DTDESKTOP_API_ID=<YOUR_API_ID> ^
+    -DTDESKTOP_API_HASH=<YOUR_API_HASH>
+cmake --build out-x64 --config Release --target Telegram -- /m
+```
 
-* [macOS 10.12](https://github.com/telegramdesktop/tdesktop/releases/tag/v4.9.9)
-* [Linux with glibc < 2.28 static build](https://github.com/telegramdesktop/tdesktop/releases/tag/v4.9.9)
+### Portable Packaging
 
-Version **2.4.4** was the last that supports older systems
+Copy `Telegram.exe` and `modules\` (excluding `*.pdb`) from `out\Release\` (or `out-x64\Release\`) into a clean folder.
 
-* [OS X 10.10 and 10.11](https://updates.tdesktop.com/tosx/tsetup-osx.2.4.4.dmg)
-* [Linux static build for 32 bit](https://updates.tdesktop.com/tlinux32/tsetup32.2.4.4.tar.xz)
+## License & Attribution
 
-Version **1.8.15** was the last that supports older systems
+This source code is published under the **GPLv3 with OpenSSL exception** — see [LICENSE](LICENSE).
 
-* [Windows XP and Vista](https://updates.tdesktop.com/tsetup/tsetup.1.8.15.exe) ([portable](https://updates.tdesktop.com/tsetup/tportable.1.8.15.zip))
-* [OS X 10.8 and 10.9](https://updates.tdesktop.com/tmac/tsetup.1.8.15.dmg)
-* [OS X 10.6 and 10.7](https://updates.tdesktop.com/tmac32/tsetup32.1.8.15.dmg)
-
-## Third-party
-
-* Qt 6 ([LGPL](http://doc.qt.io/qt-6/lgpl.html)) slightly patched
-* OpenSSL 3.2.1 ([Apache License 2.0](https://openssl-library.org/source/license/apache-license-2.0.txt))
-* WebRTC ([New BSD License](https://github.com/desktop-app/tg_owt/blob/master/LICENSE))
-* zlib ([zlib License](http://www.zlib.net/zlib_license.html))
-* LZMA SDK 9.20 ([public domain](http://www.7-zip.org/sdk.html))
-* liblzma ([public domain](http://tukaani.org/xz/))
-* Google Breakpad ([License](https://chromium.googlesource.com/breakpad/breakpad/+/master/LICENSE))
-* Google Crashpad ([Apache License 2.0](https://chromium.googlesource.com/crashpad/crashpad/+/master/LICENSE))
-* GYP ([BSD License](https://github.com/bnoordhuis/gyp/blob/master/LICENSE))
-* Ninja ([Apache License 2.0](https://github.com/ninja-build/ninja/blob/master/COPYING))
-* OpenAL Soft ([LGPL](https://github.com/kcat/openal-soft/blob/master/COPYING))
-* Opus codec ([BSD License](http://www.opus-codec.org/license/))
-* FFmpeg ([LGPL](https://www.ffmpeg.org/legal.html))
-* Guideline Support Library ([MIT License](https://github.com/Microsoft/GSL/blob/master/LICENSE))
-* Range-v3 ([Boost License](https://github.com/ericniebler/range-v3/blob/master/LICENSE.txt))
-* Open Sans font ([Apache License 2.0](http://www.apache.org/licenses/LICENSE-2.0.html))
-* Vazirmatn font ([SIL Open Font License 1.1](https://github.com/rastikerdar/vazirmatn/blob/master/OFL.txt))
-* Emoji alpha codes ([MIT License](https://github.com/joypixels/emoji-toolkit/blob/master/extras/alpha-codes/LICENSE.md))
-* xxHash ([BSD License](https://github.com/Cyan4973/xxHash/blob/dev/LICENSE))
-* QR Code generator ([MIT License](https://github.com/nayuki/QR-Code-generator#license))
-* CMake ([New BSD License](https://github.com/Kitware/CMake/blob/master/Copyright.txt))
-* Hunspell ([LGPL](https://github.com/hunspell/hunspell/blob/master/COPYING.LESSER))
-* zxcvbn-c ([MIT License](https://github.com/tsyrogit/zxcvbn-c/blob/master/LICENSE.txt))
-* twidget ([BSD 3-Clause License](https://github.com/TelegramMessenger/twidget/blob/main/LICENSE))
-* litehtml ([BSD 3-Clause License](https://github.com/litehtml/litehtml/blob/master/LICENSE))
-* Gumbo ([Apache License 2.0](https://github.com/google/gumbo-parser/blob/master/COPYING))
-* Nova ([Mozilla Public License 2.0](https://github.com/trynova/nova/blob/main/LICENSE.md))
-* FrequencyWords by Hermit Dave ([Creative Commons Attribution-ShareAlike 4.0](https://creativecommons.org/licenses/by-sa/4.0/))
-
-## Build instructions
-
-* [Windows][win]
-* [macOS][mac]
-* [GNU/Linux using Docker][linux]
-
-[//]: # (LINKS)
-[telegram]: https://telegram.org
-[telegram_desktop]: https://desktop.telegram.org
-[telegram_api]: https://core.telegram.org
-[telegram_proto]: https://core.telegram.org/mtproto
-[license]: LICENSE
-[win]: docs/building-win.md
-[mac]: docs/building-mac.md
-[linux]: docs/building-linux.md
-[preview_image]: https://github.com/telegramdesktop/tdesktop/blob/dev/docs/assets/preview.png "Preview of Telegram Desktop"
-[preview_image_url]: https://raw.githubusercontent.com/telegramdesktop/tdesktop/dev/docs/assets/preview.png
-
-## Thanks to
-
-<a href="https://depot.dev">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://depot.dev/assets/brand/1693758816/depot-logo-horizontal-on-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://depot.dev/assets/brand/1693758816/depot-logo-horizontal-on-light.svg">
-    <img alt="Depot" src="https://depot.dev/assets/brand/1693758816/depot-logo-horizontal-on-light.svg" width="150">
-  </picture>
-</a>
-
-CI infrastructure sponsored by [Depot](https://depot.dev) — fast GitHub Actions runners.
-
+Forked from [telegramdesktop/tdesktop](https://github.com/telegramdesktop/tdesktop).
