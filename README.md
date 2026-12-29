@@ -1,4 +1,4 @@
-# Telegram Desktop — UCFour Fork (Windows ARM64 & x64)
+# Telegram Desktop — UCFour Fork (Windows ARM64)
 
 A minimalist, performance-tuned fork of [Telegram Desktop](https://github.com/telegramdesktop/tdesktop) for **Windows on ARM64 (Qualcomm Snapdragon SQ1 / Surface Pro X)**, featuring Zed-inspired Lucide `1.75px` UI icons and native D3D11 rendering.
 
