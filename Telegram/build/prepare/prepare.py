@@ -29,6 +29,7 @@ if win and not 'Platform' in os.environ:
 win32 = win and (os.environ['Platform'] == 'x86')
 win64 = win and (os.environ['Platform'] == 'x64')
 winarm = win and (os.environ['Platform'] == 'arm64')
+winarmCross = winarm and (os.environ.get('VSCMD_ARG_HOST_ARCH', '').lower() != 'arm64')
 
 arch = ''
 if win32:
@@ -594,9 +595,10 @@ mac:
 """, 'ThirdParty')
 
 rustToolchain = '1.96.1'
+rustWinHost = 'aarch64-pc-windows-msvc' if (winarm and not winarmCross) else 'x86_64-pc-windows-msvc'
 stage('rust', """
 win:
-    powershell -Command "iwr -OutFile ./rustup-init.exe https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe"
+    powershell -Command "iwr -OutFile ./rustup-init.exe https://static.rust-lang.org/rustup/dist/""" + rustWinHost + """/rustup-init.exe"
     SET "RUSTUP_HOME=%THIRDPARTY_DIR%\\rust\\rustup"
     SET "CARGO_HOME=%THIRDPARTY_DIR%\\rust\\cargo"
     rustup-init.exe -y --no-modify-path --profile minimal ^
@@ -1802,20 +1804,20 @@ win32_win64:
 win32:
     # qioring_win.cpp static_asserts on 64-bit pointers, so no IoRing on x86.
         -no-feature-windows-ioring ^
-winarm:
+""" + ("""winarm:
         -qt-host-path "%LIBS_DIR%\\win64\\Qt-%QT%" ^
-win:
+""" if winarmCross else "") + """win:
         -platform win32-msvc ^
         -D ZLIB_WINAPI ^
         -- ^
 win32_win64:
         -D CMAKE_PROJECT_QtBase_INCLUDE:FILEPATH="%QT_ANGLE_CMAKE%" ^
         -D DESKTOP_APP_ANGLE_DIR:PATH="%LIBS_DIR%\\tg_angle" ^
-winarm:
+""" + ("""winarm:
         -D CMAKE_SYSTEM_NAME=Windows ^
         -D CMAKE_SYSTEM_PROCESSOR=ARM64 ^
         -D QT_HOST_PATH="%LIBS_DIR%\\win64\\Qt-%QT%" ^
-win:
+""" if winarmCross else "") + """win:
         -D JPEG_FOUND=1 ^
         -D JPEG_INCLUDE_DIR="%MOZJPEG_DIR%" ^
         -D JPEG_LIBRARY_DEBUG="%MOZJPEG_DIR%\\Debug\\jpeg-static.lib" ^
@@ -1956,10 +1958,10 @@ win:
     SET ZLIB_LIBS_DIR=%LIBS_DIR%\\zlib
     %THIRDPARTY_DIR%\\msys64\\usr\\bin\\sed -i "s/STREQUAL/MATCHES/" td/generate/CMakeLists.txt
     SET "TDE2E_CROSS="
-winarm:
+""" + ("""winarm:
     SET "TDE2E_CROSS=-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64"
     call C:\\Dev\\Active\\tdesktop-build\\host-tools\\tde2e_codegen.cmd
-win:
+""" if winarmCross else "") + """win:
     mkdir out
     cd out
     mkdir Debug
@@ -2147,6 +2149,7 @@ winarm:
     SET "RUST_TARGET=aarch64-pc-windows-msvc"
     SET "RUST_BUILD_STD="
     SET "RUST_TARGET_FLAGS=['-C','target-feature=+crt-static','-C','target-cpu=cortex-a76']"
+    rustup target add %RUST_TARGET%
 win:
     cargo new --lib --vcs none tdesktop_rust
     cd tdesktop_rust

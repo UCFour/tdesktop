@@ -129,34 +129,53 @@ jobs:
           restore-keys: ${{ runner.OS }}-winarm-libs-
 
       - name: Prepare ARM64 libraries
+        id: prepare-libs
         if: steps.cache-libs.outputs.cache-hit != 'true'
         run: |
           set CARGO_INCREMENTAL=0
-          rem prepare.py detects winarm from Platform=arm64 set by msvc-dev-cmd.
+          rem prepare.py detects winarm from Platform=arm64 and native host from VSCMD_ARG_HOST_ARCH=arm64.
           rem Do NOT pass skip-release because this workflow builds Release.
           %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
 
-      - name: Prune library intermediates and save cache
-        if: steps.cache-libs.outputs.cache-hit != 'true'
+      - name: Report disk space and prune library intermediates
+        id: prune-libs
+        if: always() && steps.cache-libs.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          bash "$TBUILD/$REPO_NAME/Telegram/build/libraries_prune.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+          df -h /c || true
+          if [ -d "$LibrariesPath" ]; then
+            bash "$TBUILD/$REPO_NAME/Telegram/build/libraries_prune.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+            echo "has_libs=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -d "$TBUILD/ThirdParty" ] && [ -n "$(ls -A "$TBUILD/ThirdParty" 2>/dev/null)" ]; then
+            echo "has_thirdparty=true" >> "$GITHUB_OUTPUT"
+          fi
+          df -h /c || true
 
       - name: Save ThirdParty cache
-        if: steps.cache-third-party.outputs.cache-hit != 'true' && steps.cache-libs.outputs.cache-hit != 'true'
+        if: always() && steps.cache-third-party.outputs.cache-hit != 'true' && steps.prune-libs.outputs.has_thirdparty == 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: ${{ steps.cache-third-party.outputs.cache-primary-key }}
 
-      - name: Save Libraries cache
-        if: steps.cache-libs.outputs.cache-hit != 'true'
+      - name: Save Libraries cache (complete)
+        if: steps.prepare-libs.outcome == 'success' && steps.cache-libs.outputs.cache-hit != 'true' && steps.prune-libs.outputs.has_libs == 'true'
         uses: actions/cache/save@v6
         with:
           path: |
             ${{ env.LibrariesPath }}
             !${{ env.LibrariesPath }}\**\ThirdParty\**
           key: ${{ steps.cache-libs.outputs.cache-primary-key }}
+
+      - name: Save Libraries cache (partial progress)
+        if: always() && steps.prepare-libs.outcome == 'failure' && steps.cache-libs.outputs.cache-hit != 'true' && steps.prune-libs.outputs.has_libs == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.LibrariesPath }}
+            !${{ env.LibrariesPath }}\**\ThirdParty\**
+          key: ${{ steps.cache-libs.outputs.cache-primary-key }}-partial-${{ github.run_id }}
 
       - name: Configure Telegram Desktop (ARM64)
         run: |
