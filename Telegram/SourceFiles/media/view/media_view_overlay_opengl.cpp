@@ -342,8 +342,8 @@ void OverlayWidget::RendererGL::paint(
 std::optional<QColor> OverlayWidget::RendererGL::clearColor() {
 	if (_owner->_hideWorkaround) {
 		return QColor(0, 0, 0, 0);
-	} else if (_owner->_fullScreenVideo) {
-		return st::mediaviewVideoBg->c;
+	} else if (_owner->isFullScreen() || _owner->_fullScreenVideo) {
+		return QColor(0, 0, 0);
 	} else {
 		return st::mediaviewBg->c;
 	}

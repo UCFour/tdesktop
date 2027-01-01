@@ -560,6 +560,9 @@ private:
 	void zoomUpdate(
 		int32 &newZoom,
 		std::optional<QPoint> anchor = std::nullopt);
+	void applyPinchZoomDelta(
+		float64 delta,
+		std::optional<QPoint> anchor);
 	[[nodiscard]] QPoint zoomAnchor(QPointF globalPosition) const;
 
 	void paintRadialLoading(not_null<Renderer*> renderer);
@@ -933,6 +936,8 @@ private:
 
 	int _verticalWheelDelta = 0;
 	float64 _pinchZoomAccumulated = 0.;
+	bool _pinchActive = false;
+	float64 _pinchLastDistance = 0.;
 	bool _zoomAtLimit = false;
 	bool _swipeNavigating = false;
 

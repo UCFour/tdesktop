@@ -119,6 +119,10 @@ void UpdateImageDetails(
 	int previewWidth,
 	int sideLimit);
 
+[[nodiscard]] bool IsMkvFile(const QString &filepath, const QString &filemime);
+[[nodiscard]] bool CanRemuxMkvToMp4(const QString &filepath);
+[[nodiscard]] QString RemuxMkvToMp4(const QString &sourcePath);
+
 [[nodiscard]] std::vector<not_null<DocumentData*>> ExtractStickersFromScene(
 	const Editor::Scene &scene);
 bool ApplyModifications(Ui::PreparedList &list, bool composeAnimated = false);

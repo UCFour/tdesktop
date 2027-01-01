@@ -132,6 +132,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QWindow>
 #include <QtGui/QScreen>
 
+#include <cmath>
+
 #include <kurlmimedata.h>
 
 namespace Media {
@@ -984,7 +986,7 @@ OverlayWidget::OverlayWidget()
 		}
 	}, lifetime());
 
-	_widget->setAttribute(Qt::WA_AcceptTouchEvents);
+	_widget->setAttribute(Qt::WA_AcceptTouchEvents, true);
 	_touchTimer.setCallback([=] { handleTouchTimer(); });
 
 	_controlsHideTimer.setCallback([=] { hideControls(); });
@@ -3130,7 +3132,7 @@ void OverlayWidget::zoomOut(std::optional<QPoint> anchor) {
 }
 
 void OverlayWidget::zoomReset() {
-	if (_stories || _fullScreenVideo) {
+	if (_stories) {
 		return;
 	}
 	auto newZoom = _zoom;
@@ -3147,7 +3149,7 @@ void OverlayWidget::zoomReset() {
 		newZoom = 0;
 	}
 	_x = -_width / 2;
-	_y = _skipTop - (_height / 2);
+	_y = (_fullScreenVideo ? _minUsedTop : _skipTop) - (_height / 2);
 	float64 z = (_zoom == kZoomToScreenLevel) ? full : _zoom;
 	if (z >= 0) {
 		_x = int(base::SafeRound(_x * (z + 1)));
@@ -3157,7 +3159,7 @@ void OverlayWidget::zoomReset() {
 		_y = int(base::SafeRound(_y / (-z + 1)));
 	}
 	_x += width() / 2;
-	_y += _availableHeight / 2;
+	_y += (_fullScreenVideo ? _maxUsedHeight : _availableHeight) / 2;
 	update();
 	zoomUpdate(newZoom);
 }
@@ -8052,16 +8054,9 @@ void OverlayWidget::setupSwipeNavigation() {
 	});
 }
 
-bool OverlayWidget::handleNativeGesture(not_null<QNativeGestureEvent*> e) {
-	if (e->gestureType() == Qt::BeginNativeGesture) {
-		_pinchZoomAccumulated = 0.;
-		_zoomAtLimit = false;
-		return false;
-	} else if (e->gestureType() != Qt::ZoomNativeGesture) {
-		return false;
-	} else if (_stories || _fullScreenVideo) {
-		return false;
-	}
+void OverlayWidget::applyPinchZoomDelta(
+		float64 delta,
+		std::optional<QPoint> anchor) {
 	const auto stepZoom = [&](auto &&zoom) {
 		const auto before = _zoom;
 		zoom();
@@ -8072,8 +8067,7 @@ bool OverlayWidget::handleNativeGesture(not_null<QNativeGestureEvent*> e) {
 			base::Platform::Haptic();
 		}
 	};
-	const auto anchor = zoomAnchor(e->globalPos());
-	_pinchZoomAccumulated += e->value();
+	_pinchZoomAccumulated += delta;
 	while (_pinchZoomAccumulated >= kPinchZoomStep) {
 		_pinchZoomAccumulated -= kPinchZoomStep;
 		stepZoom([&] { zoomIn(anchor); });
@@ -8082,6 +8076,19 @@ bool OverlayWidget::handleNativeGesture(not_null<QNativeGestureEvent*> e) {
 		_pinchZoomAccumulated += kPinchZoomStep;
 		stepZoom([&] { zoomOut(anchor); });
 	}
+}
+
+bool OverlayWidget::handleNativeGesture(not_null<QNativeGestureEvent*> e) {
+	if (e->gestureType() == Qt::BeginNativeGesture) {
+		_pinchZoomAccumulated = 0.;
+		_zoomAtLimit = false;
+		return false;
+	} else if (e->gestureType() != Qt::ZoomNativeGesture) {
+		return false;
+	} else if (_stories) {
+		return false;
+	}
+	applyPinchZoomDelta(e->value(), zoomAnchor(e->globalPos()));
 	return true;
 }
 
@@ -8093,9 +8100,7 @@ void OverlayWidget::setZoomLevel(
 		int newZoom,
 		bool force,
 		std::optional<QPoint> anchor) {
-	if (_stories
-		|| (!force && _zoom == newZoom)
-		|| (_fullScreenVideo && newZoom != kZoomToScreenLevel)) {
+	if (_stories || (!force && _zoom == newZoom)) {
 		return;
 	}
 
@@ -8107,7 +8112,8 @@ void OverlayWidget::setZoomLevel(
 	const auto anchorX = anchor ? float64(anchor->x()) : (width() / 2.);
 	const auto anchorY = anchor
 		? float64(anchor->y())
-		: (_availableHeight / 2.);
+		: ((_fullScreenVideo ? _minUsedTop : 0)
+			+ (_fullScreenVideo ? _maxUsedHeight : _availableHeight) / 2.);
 	_oldGeometry = contentGeometry();
 	_geometryAnimation.stop();
 
@@ -9192,36 +9198,83 @@ bool OverlayWidget::handleContextMenu(std::optional<QPoint> position) {
 bool OverlayWidget::handleTouchEvent(not_null<QTouchEvent*> e) {
 	if (e->device()->type() != base::TouchDevice::TouchScreen) {
 		return false;
-	} else if (e->type() == QEvent::TouchBegin
-		&& !e->touchPoints().isEmpty()
+	}
+	const auto &points = e->touchPoints();
+	if (e->type() == QEvent::TouchBegin
+		&& !_pinchActive
+		&& points.size() == 1
 		&& _widget->childAt(
 			_widget->mapFromGlobal(
-				e->touchPoints().cbegin()->screenPos().toPoint()))) {
+				points.cbegin()->screenPos().toPoint()))) {
 		return false;
+	}
+	const auto resetPinch = [&] {
+		_pinchActive = false;
+		_pinchLastDistance = 0.;
+		_pinchZoomAccumulated = 0.;
+		_zoomAtLimit = false;
+	};
+	if (!_stories
+		&& points.size() >= 2
+		&& (e->type() == QEvent::TouchBegin
+			|| e->type() == QEvent::TouchUpdate)) {
+		const auto p0 = points[0].screenPos();
+		const auto p1 = points[1].screenPos();
+		const auto distance = std::hypot(p1.x() - p0.x(), p1.y() - p0.y());
+		const auto center = QPointF(
+			(p0.x() + p1.x()) / 2.,
+			(p0.y() + p1.y()) / 2.);
+		if (!_pinchActive) {
+			_touchTimer.cancel();
+			_touchPress = false;
+			_touchMove = true;
+			_touchRightButton = false;
+			_pinchActive = true;
+			_pinchLastDistance = distance;
+			_pinchZoomAccumulated = 0.;
+			_zoomAtLimit = false;
+		} else if (_pinchLastDistance > 1. && distance > 1.) {
+			const auto delta = std::log(distance / _pinchLastDistance);
+			_pinchLastDistance = distance;
+			applyPinchZoomDelta(delta, zoomAnchor(center));
+		}
+		activateControls();
+		e->accept();
+		return true;
 	}
 	switch (e->type()) {
 	case QEvent::TouchBegin: {
-		if (_touchPress || e->touchPoints().isEmpty()) {
+		if (_touchPress || points.isEmpty()) {
 			break;
 		}
 		_touchTimer.callOnce(QApplication::startDragTime());
 		_touchPress = true;
 		_touchMove = _touchRightButton = false;
-		_touchStart = e->touchPoints().cbegin()->screenPos().toPoint();
+		_touchStart = points.cbegin()->screenPos().toPoint();
 		activateControls();
 	} break;
 
 	case QEvent::TouchUpdate: {
-		if (!_touchPress || e->touchPoints().isEmpty()) {
+		if (_pinchActive) {
+			activateControls();
 			break;
 		}
-		if (!_touchMove && (e->touchPoints().cbegin()->screenPos().toPoint() - _touchStart).manhattanLength() >= QApplication::startDragDistance()) {
+		if (!_touchPress || points.isEmpty()) {
+			break;
+		}
+		if (!_touchMove && (points.cbegin()->screenPos().toPoint() - _touchStart).manhattanLength() >= QApplication::startDragDistance()) {
 			_touchMove = true;
 		}
 		activateControls();
 	} break;
 
 	case QEvent::TouchEnd: {
+		if (_pinchActive) {
+			resetPinch();
+			_touchTimer.cancel();
+			_touchPress = _touchMove = _touchRightButton = false;
+			break;
+		}
 		if (!_touchPress) {
 			break;
 		}
@@ -9239,7 +9292,7 @@ bool OverlayWidget::handleTouchEvent(not_null<QTouchEvent*> e) {
 			}
 		} else if (_touchMove) {
 			if ((!_leftNavVisible || !_leftNav.contains(_widget->mapFromGlobal(_touchStart))) && (!_rightNavVisible || !_rightNav.contains(_widget->mapFromGlobal(_touchStart)))) {
-				QPoint d = (e->touchPoints().cbegin()->screenPos().toPoint() - _touchStart);
+				QPoint d = (points.cbegin()->screenPos().toPoint() - _touchStart);
 				if (d.x() * d.x() > d.y() * d.y() && (d.x() > st::mediaviewSwipeDistance || d.x() < -st::mediaviewSwipeDistance)) {
 					moveToNext(d.x() > 0 ? -1 : 1);
 				}
@@ -9252,7 +9305,8 @@ bool OverlayWidget::handleTouchEvent(not_null<QTouchEvent*> e) {
 	} break;
 
 	case QEvent::TouchCancel: {
-		_touchPress = false;
+		resetPinch();
+		_touchPress = _touchMove = _touchRightButton = false;
 		_touchTimer.cancel();
 	} break;
 	}

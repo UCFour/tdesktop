@@ -631,12 +631,14 @@ bool FileLoadTask::IsVideoFile(
 	static const auto mimes = {
 		u"video/mp4"_q,
 		u"video/quicktime"_q,
+		u"video/x-matroska"_q,
 	};
 	static const auto extensions = {
 		u".mp4"_q,
 		u".mov"_q,
 		u".m4v"_q,
 		u".webm"_q,
+		u".mkv"_q,
 	};
 	return CheckMimeOrExtensions(filepath, filemime, mimes, extensions);
 }
@@ -646,6 +648,10 @@ bool FileLoadTask::CheckForVideo(
 		const QByteArray &content,
 		std::unique_ptr<Ui::PreparedFileInformation> &result) {
 	if (!IsVideoFile(filepath, result->filemime)) {
+		return false;
+	}
+	if (Storage::IsMkvFile(filepath, result->filemime)
+		&& (filepath.isEmpty() || !Storage::CanRemuxMkvToMp4(filepath))) {
 		return false;
 	}
 
@@ -1064,6 +1070,45 @@ void FileLoadTask::process(ProcessArgs &&args) {
 			auto coverWidth = video->thumbnail.width();
 			auto coverHeight = video->thumbnail.height();
 			auto realSeconds = video->duration / 1000.;
+			if (!_forceFile
+				&& !_filepath.isEmpty()
+				&& Storage::IsMkvFile(_filepath, filemime)
+				&& !Editor::VideoEdited(
+					video->modifications,
+					video->thumbnail.size(),
+					video->duration,
+					video->hasAudio)) {
+				const auto remuxedPath = Storage::RemuxMkvToMp4(_filepath);
+				const auto remuxedSize = remuxedPath.isEmpty()
+					? qint64(0)
+					: QFileInfo(remuxedPath).size();
+				if (remuxedSize > 0) {
+					_result->transcodedTempPath = remuxedPath;
+					_result->temporaryPath
+						= std::make_shared<const QString>(remuxedPath);
+					_filepath = remuxedPath;
+					filesize = remuxedSize;
+					_result->filesize = std::min(
+						filesize,
+						qint64(std::numeric_limits<uint32>::max()));
+					filemime = u"video/mp4"_q;
+					filename = Mp4FileName(filename);
+					if (!_displayName.isEmpty()) {
+						_displayName = Mp4FileName(_displayName);
+					}
+					attributes[0] = MTP_documentAttributeFilename(
+						MTP_string(_displayName.isEmpty()
+							? filename
+							: _displayName));
+					video->supportsStreaming = true;
+				} else {
+					if (!remuxedPath.isEmpty()) {
+						QFile::remove(remuxedPath);
+					}
+					// Unsupported codec or remux failure: send raw MKV as Document.
+					_forceFile = true;
+				}
+			}
 			const auto gif = video->modifications.gif && !_forceFile;
 			// WHY: a soundless source sent as a video gets a silent track
 			// added, so the server still has to be told it has no sound.

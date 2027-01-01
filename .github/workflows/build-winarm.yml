@@ -1,0 +1,186 @@
+name: Windows ARM64 (SQ1)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*-sq1-arm64'
+
+permissions:
+  contents: write
+
+jobs:
+  build-winarm:
+    name: Build Windows ARM64 Portable
+    # Native windows-11-arm matches upstream .github/workflows/win.yml and runs
+    # prepare.py with host=target=arm64 (avoiding x64->arm64 host tool issues in
+    # Qt/FFmpeg/OpenSSL prepare stages). If windows-11-arm is unavailable on a
+    # plan, switch to windows-latest with amd64_arm64 cross-compile tooling.
+    runs-on: windows-11-arm
+
+    env:
+      PREPARE_PATH: "Telegram/build/prepare/prepare.py"
+      ARTIFACT_NAME: "Telegram-SQ1-ARM64-Portable"
+
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Check and free runner disk space
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          # The _Instances registry is how vswhere finds Visual Studio.
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare build directories
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries>>%GITHUB_ENV%
+
+      - name: Get repository name
+        shell: bash
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
+
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: Compute SDK version and cache key
+        shell: bash
+        run: |
+          set -euo pipefail
+          DOCPATH="$TBUILD/$REPO_NAME/docs/building-win.md"
+          SDK="$(grep "SDK version" "$DOCPATH" | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+
+          {
+            sha256sum "$TBUILD/$REPO_NAME/$PREPARE_PATH" | awk '{ print $1 }'
+            git -C "$TBUILD/$REPO_NAME" ls-tree HEAD cmake | awk '{ print $3 }'
+            echo "$SDK"
+          } > CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> "$GITHUB_ENV"
+
+      - name: Install VS 2026 Build Tools (ARM64)
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'vs_buildtools.exe'
+          Invoke-WebRequest -Uri https://aka.ms/vs/18/stable/vs_buildtools.exe -OutFile $exe
+          $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList `
+            '--quiet','--wait','--norestart','--nocache', `
+            '--add','Microsoft.VisualStudio.Workload.VCTools', `
+            '--add','Microsoft.VisualStudio.Component.VC.Tools.ARM64', `
+            '--add','Microsoft.VisualStudio.Component.VC.ATL.ARM64'
+          Remove-Item $exe -Force -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
+
+      - name: Native Tools Command Prompt (ARM64)
+        uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: arm64
+          sdk: ${{ env.SDK }}
+
+      - name: Configure NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore Libraries cache
+        id: cache-libs
+        uses: actions/cache/restore@v6
+        with:
+          # Exclude nested ThirdParty/ build intermediates to stay under GitHub's 10 GB cache limit.
+          path: |
+            ${{ env.LibrariesPath }}
+            !${{ env.LibrariesPath }}\**\ThirdParty\**
+          key: ${{ runner.OS }}-winarm-libs-${{ env.CACHE_KEY }}
+          restore-keys: ${{ runner.OS }}-winarm-libs-
+
+      - name: Prepare ARM64 libraries
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        run: |
+          set CARGO_INCREMENTAL=0
+          rem prepare.py detects winarm from Platform=arm64 set by msvc-dev-cmd.
+          rem Do NOT pass skip-release because this workflow builds Release.
+          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
+
+      - name: Prune library intermediates and save cache
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          bash "$TBUILD/$REPO_NAME/Telegram/build/libraries_prune.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+
+      - name: Save Libraries cache
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.LibrariesPath }}
+            !${{ env.LibrariesPath }}\**\ThirdParty\**
+          key: ${{ steps.cache-libs.outputs.cache-primary-key }}
+
+      - name: Configure Telegram Desktop (ARM64)
+        run: |
+          cd %TBUILD%\%REPO_NAME%\Telegram
+
+          rem configure.bat invokes cmake/run_cmake.py, which maps 'arm' to '-AARM64'.
+          call configure.bat ^
+            arm ^
+            -D DESKTOP_APP_SPECIAL_TARGET=winarm ^
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+            -D CMAKE_CONFIGURATION_TYPES=Release ^
+            -D TDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID }} ^
+            -D TDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH }}
+
+      - name: Build Telegram Desktop (Release)
+        run: |
+          cmake --build %TBUILD%\%REPO_NAME%\out --config Release --target Telegram --parallel
+
+      - name: Package portable ARM64 archive
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:TBUILD "$env:REPO_NAME\out\Release"
+          $stage = Join-Path $env:RUNNER_TEMP $env:ARTIFACT_NAME
+          $zipPath = Join-Path $env:GITHUB_WORKSPACE "$env:ARTIFACT_NAME.zip"
+
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+
+          Copy-Item (Join-Path $out 'Telegram.exe') -Destination $stage -Force
+
+          $modulesSrc = Join-Path $out 'modules'
+          if (Test-Path $modulesSrc) {
+            $modulesDst = Join-Path $stage 'modules'
+            Copy-Item $modulesSrc -Destination $modulesDst -Recurse -Force
+            Get-ChildItem $modulesDst -Filter '*.pdb' -Recurse | Remove-Item -Force
+          }
+
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -CompressionLevel Optimal
+          Write-Host "Packaged $zipPath ($([Math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB)"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.ARTIFACT_NAME }}.zip
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') && endsWith(github.ref, '-sq1-arm64')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ARTIFACT_NAME }}.zip
+          generate_release_notes: true

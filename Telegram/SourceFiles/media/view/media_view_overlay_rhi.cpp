@@ -760,8 +760,8 @@ void OverlayWidget::RendererRhi::releaseResources() {
 QColor OverlayWidget::RendererRhi::rhiClearColor() {
 	if (_owner->_hideWorkaround) {
 		return QColor(0, 0, 0, 0);
-	} else if (_owner->_fullScreenVideo) {
-		return st::mediaviewVideoBg->c;
+	} else if (_owner->isFullScreen() || _owner->_fullScreenVideo) {
+		return QColor(0, 0, 0);
 	} else {
 		return st::mediaviewBg->c;
 	}
@@ -770,8 +770,8 @@ QColor OverlayWidget::RendererRhi::rhiClearColor() {
 std::optional<QColor> OverlayWidget::RendererRhi::clearColor() {
 	if (_owner->_hideWorkaround) {
 		return QColor(0, 0, 0, 0);
-	} else if (_owner->_fullScreenVideo) {
-		return st::mediaviewVideoBg->c;
+	} else if (_owner->isFullScreen() || _owner->_fullScreenVideo) {
+		return QColor(0, 0, 0);
 	} else {
 		return st::mediaviewBg->c;
 	}
@@ -1110,10 +1110,9 @@ void OverlayWidget::RendererRhi::paintBackground() {
 	if (!_initialized) {
 		return;
 	}
-	const auto &bg = _owner->_fullScreenVideo
-		? st::mediaviewVideoBg
-		: st::mediaviewBg;
-	const auto c = bg->c;
+	const auto c = (_owner->isFullScreen() || _owner->_fullScreenVideo)
+		? QColor(0, 0, 0)
+		: st::mediaviewBg->c;
 	const auto vw = float(_viewport.width() * _factor);
 	const auto vh = float(_viewport.height() * _factor);
 

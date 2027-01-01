@@ -22,8 +22,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/image/image_prepare.h"
 
+#include <QtCore/QDir>
+#include <QtCore/QFileInfo>
 #include <QtCore/QSemaphore>
 #include <QtCore/QMimeData>
+#include <QtCore/QTemporaryFile>
+
+#include <vector>
 
 namespace Storage {
 namespace {
@@ -129,6 +134,81 @@ QSize PrepareShownDimensions(const QImage &preview, int sideLimit) {
 		&decoder,
 		0);
 	return (index >= 0) && (decoder != nullptr);
+}
+
+struct InputFormatCloser {
+	void operator()(AVFormatContext *value) const {
+		if (value) {
+			avformat_close_input(&value);
+		}
+	}
+};
+using InputFormatPointer = std::unique_ptr<AVFormatContext, InputFormatCloser>;
+
+[[nodiscard]] bool IsMp4CompatibleVideoCodec(AVCodecID id) {
+	return (id == AV_CODEC_ID_H264) || (id == AV_CODEC_ID_HEVC);
+}
+
+[[nodiscard]] bool IsMp4CompatibleAudioCodec(AVCodecID id) {
+	return (id == AV_CODEC_ID_AAC)
+		|| (id == AV_CODEC_ID_MP3)
+		|| (id == AV_CODEC_ID_OPUS)
+		|| (id == AV_CODEC_ID_AC3);
+}
+
+struct MkvRemuxStreams {
+	InputFormatPointer input;
+	int videoIndex = -1;
+	int audioIndex = -1;
+};
+
+[[nodiscard]] MkvRemuxStreams OpenAndValidateMkv(const QString &filepath) {
+	if (filepath.isEmpty()) {
+		return {};
+	}
+	const auto utf8 = filepath.toUtf8();
+	auto rawInput = (AVFormatContext*)nullptr;
+	if (FFmpeg::AvErrorWrap(avformat_open_input(
+			&rawInput,
+			utf8.constData(),
+			nullptr,
+			nullptr))) {
+		// avformat_open_input frees rawInput on error.
+		return {};
+	}
+	auto input = InputFormatPointer(rawInput);
+	if (FFmpeg::AvErrorWrap(avformat_find_stream_info(input.get(), nullptr))) {
+		return {};
+	}
+	const auto videoIndex = av_find_best_stream(
+		input.get(),
+		AVMEDIA_TYPE_VIDEO,
+		-1,
+		-1,
+		nullptr,
+		0);
+	if (videoIndex < 0
+		|| !IsMp4CompatibleVideoCodec(
+			input->streams[videoIndex]->codecpar->codec_id)) {
+		return {};
+	}
+	const auto audioIndex = av_find_best_stream(
+		input.get(),
+		AVMEDIA_TYPE_AUDIO,
+		-1,
+		-1,
+		nullptr,
+		0);
+	if (audioIndex >= 0
+		&& !IsMp4CompatibleAudioCodec(
+			input->streams[audioIndex]->codecpar->codec_id)) {
+		return {};
+	}
+	return {
+		.input = std::move(input),
+		.videoIndex = videoIndex,
+		.audioIndex = audioIndex,
+	};
 }
 
 void PrepareDetailsInParallel(PreparedList &result, int previewWidth) {
@@ -611,6 +691,154 @@ void UpdateImageDetails(
 	file.preview = Images::Opaque(std::move(scaled));
 	Assert(!file.preview.isNull());
 	file.preview.setDevicePixelRatio(style::DevicePixelRatio());
+}
+
+bool IsMkvFile(const QString &filepath, const QString &filemime) {
+	return filepath.endsWith(u".mkv"_q, Qt::CaseInsensitive)
+		|| (filemime.compare(u"video/x-matroska"_q, Qt::CaseInsensitive) == 0);
+}
+
+bool CanRemuxMkvToMp4(const QString &filepath) {
+	return OpenAndValidateMkv(filepath).input != nullptr;
+}
+
+QString RemuxMkvToMp4(const QString &sourcePath) {
+	auto validated = OpenAndValidateMkv(sourcePath);
+	if (!validated.input) {
+		return {};
+	}
+	auto &input = validated.input;
+
+	auto temp = QTemporaryFile(
+		QDir::tempPath() + u"/tdesktop_mkv_remux_XXXXXX.mp4"_q);
+	if (!temp.open()) {
+		return {};
+	}
+	const auto outPath = temp.fileName();
+	temp.close();
+	const auto outPathUtf8 = outPath.toUtf8();
+
+	auto output = (AVFormatContext*)nullptr;
+	if (FFmpeg::AvErrorWrap(avformat_alloc_output_context2(
+			&output,
+			nullptr,
+			"mp4",
+			outPathUtf8.constData()))
+		|| !output) {
+		return {};
+	}
+	const auto cleanupOutput = gsl::finally([&] {
+		if (output->pb) {
+			avio_closep(&output->pb);
+		}
+		avformat_free_context(output);
+	});
+
+	auto streamMap = std::vector<int>(input->nb_streams, -1);
+	const auto mapStream = [&](int inIndex) {
+		if (inIndex < 0 || inIndex >= int(input->nb_streams)) {
+			return true;
+		}
+		const auto inStream = input->streams[inIndex];
+		const auto outStream = avformat_new_stream(output, nullptr);
+		if (!outStream
+			|| FFmpeg::AvErrorWrap(avcodec_parameters_copy(
+				outStream->codecpar,
+				inStream->codecpar))) {
+			return false;
+		}
+		outStream->codecpar->codec_tag = 0;
+		outStream->time_base = inStream->time_base;
+		av_dict_copy(&outStream->metadata, inStream->metadata, 0);
+		streamMap[inIndex] = outStream->index;
+		return true;
+	};
+	if (!mapStream(validated.videoIndex) || !mapStream(validated.audioIndex)) {
+		return {};
+	}
+	if (!(output->oformat->flags & AVFMT_NOFILE)
+		&& FFmpeg::AvErrorWrap(avio_open(
+			&output->pb,
+			outPathUtf8.constData(),
+			AVIO_FLAG_WRITE))) {
+		return {};
+	}
+
+	auto opts = (AVDictionary*)nullptr;
+	av_dict_set(&opts, "movflags", "faststart", 0);
+	const auto headerError = FFmpeg::AvErrorWrap(
+		avformat_write_header(output, &opts));
+	av_dict_free(&opts);
+	if (headerError) {
+		return {};
+	}
+
+	auto packet = av_packet_alloc();
+	if (!packet) {
+		return {};
+	}
+	const auto cleanupPacket = gsl::finally([&] {
+		av_packet_free(&packet);
+	});
+
+	auto lastDtsPerStream = std::vector<int64_t>(
+		output->nb_streams,
+		AV_NOPTS_VALUE);
+	while (av_read_frame(input.get(), packet) >= 0) {
+		const auto unref = gsl::finally([&] {
+			av_packet_unref(packet);
+		});
+		const auto inIndex = packet->stream_index;
+		if (inIndex < 0
+			|| inIndex >= int(streamMap.size())
+			|| streamMap[inIndex] < 0) {
+			continue;
+		}
+		const auto outIndex = streamMap[inIndex];
+		packet->stream_index = outIndex;
+		av_packet_rescale_ts(
+			packet,
+			input->streams[inIndex]->time_base,
+			output->streams[outIndex]->time_base);
+		packet->pos = -1;
+
+		// Guard against non-monotonic DTS commonly seen in MKV streams.
+		auto &lastDts = lastDtsPerStream[outIndex];
+		if (packet->dts != AV_NOPTS_VALUE) {
+			if (lastDts != AV_NOPTS_VALUE && packet->dts <= lastDts) {
+				const auto bump = (lastDts + 1) - packet->dts;
+				packet->dts += bump;
+				if (packet->pts != AV_NOPTS_VALUE) {
+					packet->pts += bump;
+				}
+			}
+			if (packet->pts != AV_NOPTS_VALUE && packet->pts < packet->dts) {
+				packet->pts = packet->dts;
+			}
+			lastDts = packet->dts;
+		} else if (packet->pts != AV_NOPTS_VALUE) {
+			if (lastDts != AV_NOPTS_VALUE && packet->pts <= lastDts) {
+				packet->pts = lastDts + 1;
+			}
+			packet->dts = packet->pts;
+			lastDts = packet->dts;
+		}
+
+		if (FFmpeg::AvErrorWrap(av_interleaved_write_frame(output, packet))) {
+			return {};
+		}
+	}
+	if (FFmpeg::AvErrorWrap(av_write_trailer(output))) {
+		return {};
+	}
+	if (!(output->oformat->flags & AVFMT_NOFILE)) {
+		avio_closep(&output->pb);
+	}
+	if (QFileInfo(outPath).size() <= 0) {
+		return {};
+	}
+	temp.setAutoRemove(false);
+	return outPath;
 }
 
 std::vector<not_null<DocumentData*>> ExtractStickersFromScene(
