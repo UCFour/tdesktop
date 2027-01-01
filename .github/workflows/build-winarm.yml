@@ -86,9 +86,17 @@ jobs:
             '--quiet','--wait','--norestart','--nocache', `
             '--add','Microsoft.VisualStudio.Workload.VCTools', `
             '--add','Microsoft.VisualStudio.Component.VC.Tools.ARM64', `
-            '--add','Microsoft.VisualStudio.Component.VC.ATL.ARM64'
+            '--add','Microsoft.VisualStudio.Component.VC.ATL.ARM64', `
+            '--add','Microsoft.VisualStudio.Component.VC.ATL'
           Remove-Item $exe -Force -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
+
+          $arm64Atls = Get-ChildItem "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\*\atlmfc\lib\arm64\atls.lib" -ErrorAction SilentlyContinue
+          $x64Atls = Get-ChildItem "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\*\atlmfc\lib\x64\atls.lib" -ErrorAction SilentlyContinue
+          Write-Host "ARM64 atls.lib: $($arm64Atls.FullName -join ', ')"
+          Write-Host "x64   atls.lib: $($x64Atls.FullName -join ', ')"
+          if (-not $arm64Atls) { Write-Error "Missing ARM64 atls.lib under atlmfc\lib\arm64\"; exit 1 }
+          if (-not $x64Atls) { Write-Error "Missing x64 atls.lib under atlmfc\lib\x64\ (required by dump_syms.vcxproj)"; exit 1 }
 
       - name: Native Tools Command Prompt (ARM64)
         uses: Eden-CI/msvc-dev-cmd@master
